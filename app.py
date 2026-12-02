@@ -5,6 +5,9 @@ from unicodedata import normalize
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from time import monotonic
+from brand import card, image_uri, styles
+
 import folium
 import requests
 import streamlit as st
@@ -36,6 +39,8 @@ def api(action, **payload):
     if body.get("status") != "ok":
         st.error(body.get("message", "雲端服務未完成操作"))
         st.stop()
+    if action != "list":
+        st.session_state.pop("catalog", None)
     return body
 
 
@@ -78,6 +83,12 @@ def create_trip():
             st.rerun()
 
 
+def matches_route(e, filters):
+    return (filters.get("pickup", "").strip().casefold() in e["pickup"].casefold()
+            and filters.get("dest", "").strip().casefold() in e["destination"].casefold()
+            and (not filters.get("day") or str(filters["day"]) == e["departure"][:10]))
+
+
 def find_trips():
     with st.sidebar:
         st.header("出發位置")
@@ -94,7 +105,7 @@ def find_trips():
             else:
                 origin = (loc["latitude"], loc["longitude"])
         radius = st.slider("距離上限（公里）", 1, 100, 30, disabled=origin is None)
-    events = api("list")["events"]
+    events = trips()
     left, right = st.columns([1.1, 1])
     with left:
         st.subheader("附近行程")
@@ -105,6 +116,9 @@ def find_trips():
     visible = []
     for e in events:
         if datetime.fromisoformat(e["departure"]) <= datetime.now(TAIPEI):
+            continue
+        filters = st.session_state.get("filters", {})
+        if not matches_route(e, filters):
             continue
         km = distance_km(origin, e["lat"], e["lng"]) if origin else None
         if km is not None and km > radius:
@@ -158,17 +172,67 @@ def find_trips():
         st_folium(m, height=390, use_container_width=True, returned_objects=[], key="browse")
 
 
+def navigate(page, **state):
+    st.session_state.update(state)
+    st.session_state.page = page
+    st.rerun()
+
+
+def trips():
+    saved = st.session_state.get("catalog")
+    if saved is None or monotonic() - saved[0] > 20:
+        with st.spinner("讀取共乘行程中…"):
+            saved = monotonic(), api("list")["events"]
+        st.session_state.catalog = saved
+    return [e for e in saved[1] if datetime.fromisoformat(e["departure"]) > datetime.now(TAIPEI)]
+
+
+def home():
+    st.html(f'<section class="hero"><div><h1>共享一程，享受更多。</h1><p>讓移動更簡單，讓旅程更精彩。</p></div><img alt="薄荷綠共乘車與集合點" src="{image_uri("car.svg")}"></section>')
+    with st.form("home-search", border=True):
+        a,b,c=st.columns(3)
+        pickup=a.text_input("出發地", placeholder="輸入集合地標")
+        dest=b.text_input("目的地", placeholder="例如：沙鹿車站")
+        day=c.date_input("出發日期", value=None)
+        if st.form_submit_button("尋找共乘",type="primary"):
+            navigate("尋找共乘", filters={"pickup":pickup,"dest":dest,"day":day})
+    a,b=st.columns(2)
+    if a.button("我要搭車",use_container_width=True):
+        navigate("尋找共乘")
+    if b.button("我要開車",use_container_width=True):
+        navigate("發布行程")
+    st.subheader("近期共乘行程")
+    latest=sorted(trips(),key=lambda e:e["departure"])[:3]
+    if not latest:
+        st.info("目前還沒有未出發的行程。你可以發布第一班共乘。")
+    for col,e in zip(st.columns(3),latest):
+        with col:
+            card(e)
+            if st.button("查看行程",key="home-"+e["id"]):
+                navigate("尋找共乘", selected=e["id"])
+    if st.button("查看全部行程"):
+        navigate("尋找共乘")
+
+
 def main():
-    st.set_page_config(page_title="享車共乘平台", page_icon="assets/logo.svg", layout="wide")
-    st.image("assets/logo.svg", width=120)
-    st.title("享車共乘平台")
-    page = st.radio("行程服務", ["找共乘", "發布共乘"], horizontal=True, label_visibility="collapsed")
+    st.set_page_config(page_title="享車 ShareRide 共乘平台", page_icon="assets/logo.svg", layout="wide")
+    styles()
+    page=st.session_state.setdefault("page","首頁")
+    with st.container(key="navbar"):
+        brand, *links = st.columns([2.4,1,1,1],vertical_alignment="center")
+        brand.html(f'<div class="brand"><img alt="享車" src="{image_uri("logo.svg")}"><span>ShareRide</span></div>')
+        for col,label in zip(links,("首頁","尋找共乘","發布行程")):
+            if col.button(label,key="nav-"+label,type="primary" if page==label else "secondary",use_container_width=True):
+                navigate(label)
     if notice := st.session_state.pop("notice", None):
         st.success(notice)
-    if page == "找共乘":
+    if page == "首頁":
+        home()
+    elif page == "尋找共乘":
         find_trips()
     else:
         create_trip()
+    st.html('<footer class="footer">享車 ShareRide　·　共享一程，享受更多。　<a href="https://github.com/yixianghuang2005/campus-carpool">GitHub 專案</a></footer>')
 
 
 if __name__ == "__main__":
