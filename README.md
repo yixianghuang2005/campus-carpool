@@ -1,3 +1,5 @@
+<p align="center"><img src="./assets/logo.svg" alt="享車共乘平台標誌" width="160"></p>
+
 # 享車 ShareRide
 
 **共享一程，享受更多。** 以靜宜大學為預設起點，找到方便集合的共乘車班。[開啟享車共乘平台](https://pu-campus-carpool.streamlit.app/)
