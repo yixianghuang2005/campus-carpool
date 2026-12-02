@@ -1,0 +1,21 @@
+:root{--ink:#172d3b;--muted:#526b77;--teal:#197f83;--mint:#c7ede2;--ice:#d5eaf8;--line:#dce7ea;--shadow:0 10px 32px #173e4b0e}
+.stApp{font-family:Inter,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink)}
+.stMainBlockContainer{max-width:1392px;padding:2rem clamp(1rem,4vw,4rem) 4rem}
+[data-testid="stHeader"]{height:0;background:transparent;pointer-events:none}
+[data-testid="stToolbar"]{pointer-events:auto}
+.stButton button,.stFormSubmitButton button,.stLinkButton a{min-height:44px;border-radius:12px;transition:transform .15s,background .15s}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #197f83!important;outline-offset:3px}
+.st-key-navbar,.glass{background:#f7fcfbf5;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+@supports(backdrop-filter:blur(14px)){.st-key-navbar,.glass,[data-testid="stDialog"] [role="dialog"]{background:#ffffffdf;backdrop-filter:blur(14px)}}
+.st-key-navbar{padding:.5rem 1rem;position:sticky;top:.5rem;z-index:20}
+.brand{display:flex;align-items:center;gap:10px;font-size:1.12rem;font-weight:750;letter-spacing:.01em}
+.brand img{width:60px;height:44px;object-fit:contain}
+.route-card{border:1px solid var(--line);border-radius:16px;padding:18px;background:white;box-shadow:var(--shadow);overflow-wrap:anywhere;transition:transform .22s,box-shadow .22s}
+.route-card:hover{transform:translateY(-3px);box-shadow:0 12px 32px #173e4b18}
+.route-card.selected{border:2px solid var(--teal)}
+.route-card h3{font-size:1.12rem;margin:8px 0;padding:0}
+.route-card .route{border-radius:12px;background:linear-gradient(115deg,#edf7fc,#e6f6ef);padding:12px;margin:10px 0;font-weight:650}
+.meta{color:var(--muted);font-size:.87rem}.badge{color:#12646a;font-weight:650;float:right}
+svg.line{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+.footer{margin-top:2rem;padding:1rem 0;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}.footer a{color:#146c70}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
