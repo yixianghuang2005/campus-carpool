@@ -89,87 +89,161 @@ def matches_route(e, filters):
             and (not filters.get("day") or str(filters["day"]) == e["departure"][:10]))
 
 
-def find_trips():
-    with st.sidebar:
-        st.header("出發位置")
-        mode = st.radio("距離計算起點", ["靜宜校園", "瀏覽器目前位置", "手動輸入座標"])
-        origin = MAP_START
-        if mode == "手動輸入座標":
-            origin = (st.number_input("緯度", -90., 90., MAP_START[0], format="%.5f"),
-                      st.number_input("經度", -180., 180., MAP_START[1], format="%.5f"))
-        elif mode == "瀏覽器目前位置":
-            loc = streamlit_geolocation() or {}
-            if loc.get("latitude") is None or loc.get("longitude") is None:
-                st.info("請點定位按鈕並允許定位，或改用手動座標。")
-                origin = None
-            else:
-                origin = (loc["latitude"], loc["longitude"])
-        radius = st.slider("距離上限（公里）", 1, 100, 30, disabled=origin is None)
-    events = trips()
-    left, right = st.columns([1.1, 1])
-    with left:
-        st.subheader("附近行程")
-        query = st.text_input("搜尋行程名稱、集合地標或目的地").strip().casefold()
-        category = st.selectbox("篩選分類", ["全部", *CATEGORIES])
-        hide = st.checkbox("隱藏已額滿行程")
-        st.button("重新整理行程")
-    visible = []
-    for e in events:
-        if datetime.fromisoformat(e["departure"]) <= datetime.now(TAIPEI):
-            continue
-        filters = st.session_state.get("filters", {})
-        if not matches_route(e, filters):
-            continue
-        km = distance_km(origin, e["lat"], e["lng"]) if origin else None
-        if km is not None and km > radius:
-            continue
-        if category != "全部" and e["category"] != category:
-            continue
-        if hide and len(e["members"]) >= e["capacity"]:
-            continue
-        if query in " ".join(e[k] for k in ("title","pickup","destination")).casefold():
-            visible.append((km, e))
-    visible.sort(key=lambda row: (row[0] or 0, row[1]["departure"]))
-    m = folium.Map(location=origin or MAP_START, zoom_start=14)
-    points = []
+def location_controls(filters):
+    mode = st.radio("距離計算起點", ["靜宜校園","瀏覽器目前位置","手動輸入座標"],
+                    index=["靜宜校園","瀏覽器目前位置","手動輸入座標"].index(filters.get("mode","靜宜校園")), horizontal=True)
+    filters["mode"] = mode
+    if mode == "手動輸入座標":
+        a,b=st.columns(2)
+        origin=(a.number_input("緯度",-90.,90.,filters.get("lat",MAP_START[0]),format="%.5f"),
+                b.number_input("經度",-180.,180.,filters.get("lng",MAP_START[1]),format="%.5f"))
+        filters["lat"],filters["lng"]=origin
+        return origin
+    if mode == "瀏覽器目前位置":
+        loc=streamlit_geolocation() or {}
+        if loc.get("latitude") is None or loc.get("longitude") is None:
+            st.info("請按定位按鈕。若瀏覽器未提供位置，可切換為手動輸入座標。")
+            return None
+        return loc["latitude"],loc["longitude"]
+    return MAP_START
+
+
+def ride_map(visible, origin, selected):
+    ss=st.session_state
+    by_id={e["id"]:e for _,e in visible}
+    focus=by_id.get(selected)
+    center=ss.get("map_center") or origin or MAP_START
+    zoom=ss.get("map_zoom",14)
+    m=folium.Map(location=center,zoom_start=zoom)
     if origin:
-        folium.CircleMarker(origin, radius=7, color="#126955", fill=True, tooltip="距離計算起點").add_to(m)
-        points.append(origin)
-    for km, e in visible:
-        point = (e["lat"], e["lng"])
-        points.append(point)
-        folium.Marker(point, tooltip=escape(e["pickup"])).add_to(m)
-        with left.container(border=True):
-            st.text(e["title"])
-            st.write(f"{e['category']} ｜ {e['departure'][:16].replace('T',' ')}")
-            st.text(f"{e['pickup']} → {e['destination']}")
-            seats = e["capacity"] - len(e["members"])
-            dist = f"直線距離 {km:.2f} 公里" if km is not None else "等待定位"
-            st.caption(f"{dist}　·　剩餘 {seats} / {e['capacity']} 席")
-            st.link_button("導航至集合點", f"https://www.google.com/maps/dir/?api=1&destination={point[0]},{point[1]}")
-            with st.expander("報名與乘客名單"):
-                st.text("駕駛　" + e["host"])
-                st.text("乘客　" + ("、".join(e["members"]) or "目前尚無乘客"))
-                with st.form("join-" + e["id"]):
-                    name = st.text_input("乘客暱稱", max_chars=20)
-                    join = st.form_submit_button("已額滿" if seats <= 0 else "預約一席", disabled=seats <= 0)
-                if join:
-                    name = normalize("NFKC", name).strip()
-                    if not name:
-                        st.warning("請輸入暱稱。")
-                    elif name.lower() in [n.lower() for n in e["members"]]:
-                        st.warning("這個暱稱已經報名。")
-                    else:
-                        api("join", id=e["id"], nickname=name)
-                        st.session_state["notice"] = "報名成功，名單已更新。"
-                        st.rerun()
-    if not visible:
-        left.info("目前沒有符合條件的行程。可放寬搜尋條件，或發布第一班共乘。")
-    if len(set(points)) > 1:
-        m.fit_bounds(points, padding=(20, 20))
-    with right:
-        st.subheader("集合點地圖")
-        st_folium(m, height=390, use_container_width=True, returned_objects=[], key="browse")
+        folium.CircleMarker(origin,radius=7,color="#197f83",fill=True,tooltip="距離計算起點").add_to(m)
+    for _,e in visible:
+        # Use the stable ID to distinguish trips sharing the same pickup point.
+        point=(e["lat"],e["lng"])
+        folium.Marker(point,tooltip=e["id"],icon=folium.Icon(color="darkblue" if e is focus else "green")).add_to(m)
+    event=st_folium(m,key="rides-"+str(ss.get("map_epoch",0)),center=center,zoom=zoom,
+                    use_container_width=True,height=510,returned_objects=["last_object_clicked_tooltip","center","zoom"])
+    c=event.get("center")
+    if c:
+        ss.map_center=(c["lat"],c["lng"])
+    if event.get("zoom"):
+        ss.map_zoom=event["zoom"]
+    clicked=event.get("last_object_clicked_tooltip")
+    if clicked in by_id and clicked!=ss.get("map_click"):
+        ss.map_click=clicked
+        ss.selected=clicked
+        st.rerun()
+    if focus:
+        st.caption(f"已選取：{focus['title']} · {focus['pickup']}")
+        if st.button("查看選取的行程"):
+            navigate("行程詳情",selected=selected)
+    st.caption("若圖磚未載入，可切換清單或從行程詳情開啟導航。")
+
+
+def find_trips():
+    ss=st.session_state
+    f=ss.setdefault("filters",{})
+    st.title("尋找共乘")
+    with st.expander("搜尋與距離條件",expanded=True):
+        a,b,c=st.columns(3)
+        f["pickup"]=a.text_input("出發地",f.get("pickup",""))
+        f["dest"]=b.text_input("目的地",f.get("dest",""))
+        f["day"]=c.date_input("出發日期",value=f.get("day"))
+        origin=location_controls(f)
+        f["radius"]=st.slider("直線距離上限（公里）",1,100,f.get("radius",30),disabled=origin is None)
+    left,right=st.columns([1.25,1])
+    with left:
+        f["q"]=st.text_input("搜尋行程名稱、地標或目的地",f.get("q",""))
+        cats=["全部",*CATEGORIES]
+        f["category"]=st.selectbox("共乘分類",cats,index=cats.index(f.get("category","全部")))
+        f["hide"]=st.checkbox("隱藏已額滿行程",value=f.get("hide",False))
+        if st.button("重新整理行程"):
+            ss.pop("catalog",None)
+            st.toast("已重新查詢行程")
+    visible=[]
+    for e in trips():
+        km=distance_km(origin,e["lat"],e["lng"]) if origin else None
+        if km is not None and km>f["radius"]:
+            continue
+        if not matches_route(e,f) or f["category"] not in ("全部",e["category"]):
+            continue
+        if f["hide"] and len(e["members"])>=e["capacity"]:
+            continue
+        if f["q"].strip().casefold() in " ".join(e[k] for k in ("title","pickup","destination")).casefold():
+            visible.append((km,e))
+    visible.sort(key=lambda row:(row[0] or 0,row[1]["departure"]))
+    with left:
+        st.subheader(f"共 {len(visible)} 班行程")
+        mode=st.segmented_control("瀏覽方式",["行程清單","查看地圖"],default="行程清單",key="browse_mode")
+        if not visible:
+            st.info("目前沒有符合條件的行程，請放寬距離或修改搜尋條件。")
+        if mode!="查看地圖":
+            for km,e in visible:
+                card(e,km,ss.get("selected")==e["id"])
+                a,b=st.columns(2)
+                if a.button("查看行程",key="view-"+e["id"]):
+                    navigate("行程詳情",selected=e["id"])
+                if b.button("地圖定位",key="loc-"+e["id"]):
+                    ss.selected=e["id"]
+                    ss.map_center=(e["lat"],e["lng"])
+                    ss.map_zoom=16
+                    ss.map_epoch=ss.get("map_epoch",0)+1
+                    ss.map_click=None
+                    st.rerun()
+    panel=st if mode=="查看地圖" else right
+    with panel.container(key="fullmap" if mode=="查看地圖" else "sidemap"):
+        ride_map(visible,origin,ss.get("selected"))
+
+
+def details():
+    if st.button("返回搜尋結果"):
+        navigate("尋找共乘")
+    e=next((t for t in trips() if t["id"]==st.session_state.get("selected")),None)
+    if e is None:
+        st.warning("這班車已出發或已下架，請返回搜尋其他行程。")
+        return
+    st.title("行程詳情")
+    a,b=st.columns([1.25,1])
+    with a:
+        card(e)
+        st.text("乘客　"+("、".join(e["members"]) or "目前尚無乘客"))
+        map_view=folium.Map(location=[e["lat"],e["lng"]],zoom_start=16)
+        folium.Marker([e["lat"],e["lng"]],tooltip="集合點").add_to(map_view)
+        st_folium(map_view,height=300,returned_objects=[],key="detail-"+e["id"],use_container_width=True)
+    with b:
+        st.link_button("導航至集合點",f"https://www.google.com/maps/dir/?api=1&destination={e['lat']},{e['lng']}")
+        if st.button("加入共乘" if len(e["members"])<e["capacity"] else "已額滿",type="primary",
+                     disabled=len(e["members"])>=e["capacity"]):
+            confirm_join(e)
+
+
+@st.dialog("確認加入共乘")
+def confirm_join(e):
+    card(e)
+    name=normalize("NFKC",st.text_input("乘客暱稱",max_chars=20)).strip()
+    a,b=st.columns(2)
+    if a.button("取消"):
+        st.rerun()
+    if b.button("確認加入",type="primary"):
+        if not name:
+            st.warning("請輸入乘客暱稱。")
+        elif name.lower() in [n.lower() for n in e["members"]]:
+            st.warning("這個暱稱已經報名。")
+        else:
+            with st.spinner("預約座位中…"):
+                api("join",id=e["id"],nickname=name)
+            navigate("完成",result="已成功加入共乘",selected=e["id"])
+
+
+def success():
+    st.title(st.session_state.result)
+    e=next((t for t in trips() if t["id"]==st.session_state.selected),None)
+    if e:
+        card(e)
+        if st.button("查看行程",type="primary"):
+            navigate("行程詳情")
+    if st.button("返回首頁"):
+        navigate("首頁")
 
 
 def navigate(page, **state):
@@ -209,7 +283,7 @@ def home():
         with col:
             card(e)
             if st.button("查看行程",key="home-"+e["id"]):
-                navigate("尋找共乘", selected=e["id"])
+                navigate("行程詳情", selected=e["id"])
     if st.button("查看全部行程"):
         navigate("尋找共乘")
 
@@ -230,6 +304,10 @@ def main():
         home()
     elif page == "尋找共乘":
         find_trips()
+    elif page == "行程詳情":
+        details()
+    elif page == "完成":
+        success()
     else:
         create_trip()
     st.html('<footer class="footer">享車 ShareRide　·　共享一程，享受更多。　<a href="https://github.com/yixianghuang2005/campus-carpool">GitHub 專案</a></footer>')
