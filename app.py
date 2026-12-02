@@ -45,42 +45,76 @@ def api(action, **payload):
 
 
 def create_trip():
-    st.subheader("發布共乘")
-    st.caption("先在地圖上點選實際上車處，再填寫行程。所有人都看得到集合點與暱稱，請選公共地標。")
-    request_id = st.session_state.setdefault("draft", str(uuid4()))
-    m = folium.Map(location=MAP_START, zoom_start=15)
-    m.add_child(folium.LatLngPopup())
-    selected = st_folium(m, key=f"pick-{request_id}", height=315, use_container_width=True,
-                         returned_objects=["last_clicked"]).get("last_clicked")
-    if selected:
-        st.success(f"集合點已選定　{selected['lat']:.5f}, {selected['lng']:.5f}")
-    else:
-        st.info("點一下地圖，即可設定集合點。")
-    with st.form(f"create-{request_id}"):
-        title = st.text_input("行程名稱", max_chars=60, placeholder="週五下課・沙鹿車站共乘")
-        left, right = st.columns(2)
-        host = left.text_input("駕駛暱稱", max_chars=20)
-        category = right.selectbox("共乘分類", CATEGORIES)
-        pickup = left.text_input("集合地標", max_chars=60)
-        destination = right.text_input("目的地", max_chars=60)
-        tomorrow = datetime.now(TAIPEI) + timedelta(days=1)
-        day = left.date_input("出發日期", tomorrow.date(), min_value=datetime.now(TAIPEI).date())
-        hour = right.time_input("出發時間（台灣）", tomorrow.replace(hour=17, minute=0).time())
-        capacity = st.number_input("可搭乘人數（不含駕駛）", 1, 8, 3)
-        submit = st.form_submit_button("發布行程", disabled=not selected, type="primary")
-    if submit:
-        departure = datetime.combine(day, hour, TAIPEI).replace(second=0, microsecond=0)
-        if not all(v.strip() for v in (title, host, pickup, destination)):
-            st.error("請填妥行程名稱、暱稱、集合地標與目的地。")
-        elif departure <= datetime.now(TAIPEI):
-            st.error("請選擇未來的出發時間。")
-        elif selected:
-            api("create", id=request_id, title=title, host=host, category=category, pickup=pickup,
-                destination=destination, departure=departure.isoformat(), capacity=capacity,
-                lat=selected["lat"], lng=selected["lng"])
-            del st.session_state["draft"]
-            st.session_state["notice"] = "行程已發布，可到「找共乘」查看。"
+    now=datetime.now(TAIPEI)
+    d=st.session_state.setdefault("ride_draft",{"id":str(uuid4()),"step":1,"day":now.date()+timedelta(days=1),
+                                                "hour":now.replace(hour=17,minute=0,second=0,microsecond=0).time()})
+    step=d["step"]
+    st.title("發布行程")
+    titles=("設定路線","填寫資訊","確認發布")
+    st.progress(step/3,text=f"步驟 {step} / 3　·　{titles[step-1]}")
+    if step==1:
+        a,b=st.columns([1,1.3])
+        with a:
+            d["pickup"]=st.text_input("集合地標",d.get("pickup",""),max_chars=60)
+            d["destination"]=st.text_input("目的地",d.get("destination",""),max_chars=60)
+            st.caption("請在地圖上點選公共集合點。")
+            if st.checkbox("用我的位置尋找集合點"):
+                loc=streamlit_geolocation() or {}
+                if loc.get("latitude") is not None and loc.get("longitude") is not None:
+                    d["origin"]=(loc["latitude"],loc["longitude"])
+                else:
+                    st.info("等待定位中。若未授權，可直接拖曳地圖選點。")
+        with b:
+            center=d.get("origin",d.get("point",MAP_START))
+            m=folium.Map(location=center,zoom_start=15)
+            if "point" in d:
+                folium.Marker(d["point"],tooltip="集合點").add_to(m)
+            event=st_folium(m,key="pick-"+d["id"],height=330,use_container_width=True,
+                            returned_objects=["last_clicked"]).get("last_clicked")
+            if event and (event["lat"],event["lng"])!=d.get("point"):
+                d["point"]=(event["lat"],event["lng"])
+                st.rerun()
+            if "point" in d:
+                st.caption("已選集合點　%.5f, %.5f"%d["point"])
+                if "origin" in d:
+                    st.caption(f"距離我的位置 {distance_km(d['origin'],*d['point']):.2f} 公里（直線距離）")
+        if st.button("下一步：填寫資訊",type="primary",disabled=not all((d.get("point"),d["pickup"].strip(),d["destination"].strip()))):
+            d["step"]=2
             st.rerun()
+    elif step==2:
+        a,b=st.columns(2)
+        d["title"]=a.text_input("行程名稱",d.get("title",""),max_chars=60)
+        d["host"]=b.text_input("駕駛暱稱",d.get("host",""),max_chars=20)
+        d["category"]=a.selectbox("分類",CATEGORIES,index=CATEGORIES.index(d.get("category",CATEGORIES[0])))
+        d["capacity"]=b.number_input("可搭乘人數（不含駕駛）",1,8,d.get("capacity",3))
+        d["day"]=a.date_input("出發日期",max(now.date(),d["day"]),min_value=now.date())
+        d["hour"]=b.time_input("出發時間（台灣）",d["hour"])
+        departure=datetime.combine(d["day"],d["hour"],TAIPEI).replace(second=0,microsecond=0)
+        d["departure"]=departure.isoformat()
+        st.caption("行程預覽")
+        card({**d,"members":[]})
+        if departure<=now:
+            st.warning("請選擇未來的出發時間。")
+        back,forward=st.columns(2)
+        if back.button("返回設定路線"):
+            d["step"]=1
+            st.rerun()
+        if forward.button("下一步：確認行程",type="primary",disabled=not d["host"].strip() or not d["title"].strip() or departure<=now):
+            d["step"]=3
+            st.rerun()
+    else:
+        card({**d,"members":[]})
+        st.caption("發布後，駕駛暱稱與集合點會公開顯示。")
+        a,b=st.columns(2)
+        if a.button("返回修改資訊"):
+            d["step"]=2
+            st.rerun()
+        if b.button("確認發布",type="primary"):
+            payload={k:d[k] for k in ("id","title","host","pickup","destination","category","capacity","departure")}
+            with st.spinner("正在發布行程…"):
+                api("create",**payload,lat=d["point"][0],lng=d["point"][1])
+            del st.session_state["ride_draft"]
+            navigate("完成",result="行程已發布",selected=d["id"])
 
 
 def matches_route(e, filters):
