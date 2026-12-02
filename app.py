@@ -45,6 +45,41 @@ def api(action, **payload):
     return body
 
 
+ROUTE_STOPS = {
+    "point": ("集合點", "起", "#006b69"),
+    "end": ("目的地", "終", "#a34412"),
+}
+
+
+def route_marker(m, point, role, label=None, selected=False):
+    name, symbol, color = ROUTE_STOPS[role]
+    size = 36 if selected else 30
+    badge = (
+        f'<span style="display:grid;place-items:center;width:{size}px;height:{size}px;'
+        f"border:3px solid white;box-shadow:0 2px 7px #0007;background:{color};"
+        f'border-radius:{50 if role == "point" else 18}%;color:white;font:bold 16px sans-serif">'
+        f"{symbol}</span>"
+    )
+    folium.Marker(
+        point,
+        tooltip=label or name,
+        icon=folium.DivIcon(
+            html=badge, icon_size=(size, size), icon_anchor=(size // 2, size // 2)
+        ),
+    ).add_to(m)
+
+
+def destination_point(e):
+    lat, lng = e.get("destLat"), e.get("destLng")
+    if isinstance(lat, (float, int)) and isinstance(lng, (float, int)):
+        return lat, lng
+    return None
+
+
+def map_legend():
+    st.caption("起 · 青綠圓標＝集合點（上車）　　終 · 橘色方標＝目的地（下車）")
+
+
 def create_trip():
     now = datetime.now(TAIPEI)
     d = st.session_state.setdefault(
@@ -67,7 +102,7 @@ def create_trip():
             d["destination"] = st.text_input(
                 "目的地", d.get("destination", ""), max_chars=60
             )
-            st.caption("請在地圖上點選公共集合點。")
+            st.caption("兩個地點都要在地圖上選取。點錯可切換地點後重選。")
             if st.checkbox("用我的位置尋找集合點"):
                 loc = streamlit_geolocation() or {}
                 if loc.get("latitude") is not None and loc.get("longitude") is not None:
@@ -75,31 +110,57 @@ def create_trip():
                 else:
                     st.info("等待定位中。若未授權，可直接拖曳地圖選點。")
         with b:
-            center = d.get("origin", d.get("point", MAP_START))
+            role = d.setdefault("target", "point")
+            map_legend()
+            first, second = st.columns(2)
+            for col, key in ((first, "point"), (second, "end")):
+                name = ROUTE_STOPS[key][0]
+                if col.button(
+                    f"選取{name}", type="primary" if role == key else "secondary"
+                ):
+                    d["target"] = key
+                    d["map_version"] = d.get("map_version", 0) + 1
+                    st.rerun()
+            name = ROUTE_STOPS[role][0]
+            st.info(
+                f"現在請點地圖，設定{name}（{'上車處' if role=='point' else '下車處'}）。"
+            )
+            center = d.get(role) or d.get("point") or d.get("origin") or MAP_START
             m = folium.Map(location=center, zoom_start=15)
-            if "point" in d:
-                folium.Marker(d["point"], tooltip="集合點").add_to(m)
+            for key in ROUTE_STOPS:
+                if key in d:
+                    route_marker(m, d[key], key)
             event = st_folium(
                 m,
-                key="pick-" + d["id"],
-                height=330,
+                key=f"pick-{d['id']}-{role}-{d.get('map_version',0)}",
+                height=350,
                 use_container_width=True,
                 returned_objects=["last_clicked"],
             ).get("last_clicked")
-            if event and (event["lat"], event["lng"]) != d.get("point"):
-                d["point"] = (event["lat"], event["lng"])
+            if event and (event["lat"], event["lng"]) != d.get(role):
+                d[role] = (event["lat"], event["lng"])
+                if role == "point" and "end" not in d:
+                    d["target"] = "end"
                 st.rerun()
-            if "point" in d:
-                st.caption("已選集合點　%.5f, %.5f" % d["point"])
-                if "origin" in d:
-                    st.caption(
-                        f"距離我的位置 {distance_km(d['origin'],*d['point']):.2f} 公里（直線距離）"
-                    )
+            for key, (name, _, _) in ROUTE_STOPS.items():
+                if key in d:
+                    st.caption(f"{name}已選定　{d[key][0]:.5f}, {d[key][1]:.5f}")
+                else:
+                    st.caption(f"{name}尚未選取")
+            if "origin" in d and "point" in d:
+                st.caption(
+                    f"距離我的位置 {distance_km(d['origin'],*d['point']):.2f} 公里（直線距離）"
+                )
         if st.button(
             "下一步：填寫資訊",
             type="primary",
             disabled=not all(
-                (d.get("point"), d["pickup"].strip(), d["destination"].strip())
+                (
+                    d.get("point"),
+                    d.get("end"),
+                    d["pickup"].strip(),
+                    d["destination"].strip(),
+                )
             ),
         ):
             d["step"] = 2
@@ -161,7 +222,14 @@ def create_trip():
                 )
             }
             with st.spinner("正在發布行程…"):
-                api("create", **payload, lat=d["point"][0], lng=d["point"][1])
+                api(
+                    "create",
+                    **payload,
+                    lat=d["point"][0],
+                    lng=d["point"][1],
+                    destLat=d["end"][0],
+                    destLng=d["end"][1],
+                )
             del st.session_state["ride_draft"]
             navigate("完成", result="行程已發布", selected=d["id"])
 
@@ -218,14 +286,15 @@ def ride_map(visible, origin, selected):
         ).add_to(m)
     labels = {}
     for number, (_, e) in enumerate(visible, 1):
-        label = f"集合點 {number}"
-        labels[label] = e["id"]
-        point = (e["lat"], e["lng"])
-        folium.Marker(
-            point,
-            tooltip=label,
-            icon=folium.Icon(color="darkblue" if e is focus else "green"),
-        ).add_to(m)
+        for role, point in (
+            ("point", (e["lat"], e["lng"])),
+            ("end", destination_point(e)),
+        ):
+            if point is not None:
+                label = f"{ROUTE_STOPS[role][0]} · 行程 {number}"
+                labels[label] = e["id"]
+                route_marker(m, point, role, label, e is focus)
+    map_legend()
     event = st_folium(
         m,
         key="rides-" + str(ss.get("map_epoch", 0)),
@@ -246,7 +315,11 @@ def ride_map(visible, origin, selected):
         ss.selected = clicked
         st.rerun()
     if focus:
-        st.caption(f"已選取：{focus['title']} · {focus['pickup']}")
+        st.text(
+            f"已選取：{focus['title']} ｜ 集合點：{focus['pickup']} → 目的地：{focus['destination']}"
+        )
+        if destination_point(focus) is None:
+            st.caption("此行程未記錄目的地座標。")
         if st.button("查看選取的行程"):
             navigate("行程詳情", selected=selected)
     st.caption("若圖磚未載入，可切換清單或從行程詳情開啟導航。")
@@ -338,7 +411,17 @@ def details():
         card(e)
         st.text("乘客　" + ("、".join(e["members"]) or "目前尚無乘客"))
         map_view = folium.Map(location=[e["lat"], e["lng"]], zoom_start=16)
-        folium.Marker([e["lat"], e["lng"]], tooltip="集合點").add_to(map_view)
+        pickup = (e["lat"], e["lng"])
+        route_marker(map_view, pickup, "point")
+        end = destination_point(e)
+        if end is not None:
+            route_marker(map_view, end, "end")
+            map_view.fit_bounds([pickup, end], padding=(35, 35), max_zoom=16)
+        else:
+            st.caption(
+                f"這班車只記錄了目的地名稱「{e['destination']}」，地圖僅顯示集合點。"
+            )
+        map_legend()
         st_folium(
             map_view,
             height=300,
