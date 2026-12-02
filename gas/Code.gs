@@ -1,4 +1,4 @@
-const EVENT = ['id','title','category','host','pickup','destination','departure','capacity','lat','lng'];
+const EVENT = ['id','title','category','host','pickup','destination','departure','capacity','lat','lng','destLat','destLng'];
 const JOIN = ['eventId','nickname','joinedAt'];
 const TYPES = ['校園通勤','車站接駁','返鄉共乘','假日出遊'];
 function setupSheets() {
@@ -8,7 +8,9 @@ function setupSheets() {
   for (const [name, headers] of [['Events', EVENT], ['Joins', JOIN]]) {
     const s = book.getSheetByName(name) || book.insertSheet(name);
     const first = s.getRange(1,1,1,headers.length);
-    if (s.getLastRow() && first.getValues()[0].join() !== headers.join()) throw Error(name+' 欄位不同，請使用新的試算表');
+    const current = first.getValues()[0];
+    const upgrade = name === 'Events' && current.slice(0,10).join() === headers.slice(0,10).join() && current.slice(10).every(h => h === '');
+    if (s.getLastRow() && !upgrade && current.join() !== headers.join()) throw Error(name+' 欄位不同，請使用新的試算表');
     first.setValues([headers]);
     s.setFrozenRows(1);
     s.getRange(1,1,s.getMaxRows(),name === 'Events' ? 7 : 3).setNumberFormat('@');
@@ -57,7 +59,9 @@ function doPost(e) {
         if (!TYPES.includes(p.category) || !Number.isInteger(p.capacity) || p.capacity < 1 || p.capacity > 8) throw Error('行程分類或座位數無效');
         if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat)>90 || Math.abs(p.lng)>180) throw Error('請在地圖選擇集合點');
         if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+08:00$/.test(p.departure) || !(Date.parse(p.departure)>Date.now())) throw Error('請選擇未來的出發時間');
-        events.appendRow([id,clean(p.title,60),p.category,clean(p.host,20),clean(p.pickup,60),clean(p.destination,60),p.departure,p.capacity,p.lat,p.lng]);
+        const hasEnd = p.destLat !== undefined || p.destLng !== undefined;
+        if (hasEnd && (!Number.isFinite(p.destLat) || !Number.isFinite(p.destLng) || Math.abs(p.destLat)>90 || Math.abs(p.destLng)>180)) throw Error("請在地圖選擇目的地");
+        events.appendRow([id,clean(p.title,60),p.category,clean(p.host,20),clean(p.pickup,60),clean(p.destination,60),p.departure,p.capacity,p.lat,p.lng,hasEnd ? p.destLat : "",hasEnd ? p.destLng : ""]);
       } else if (p.action === 'join') {
         const trip = rows(events, EVENT).find(r => r.id === p.id);
         if (!trip || !(Date.parse(trip.departure)>Date.now())) throw Error('行程不存在或已出發');
