@@ -159,7 +159,8 @@ def find_trips():
 
 
 def main():
-    st.set_page_config(page_title="享車共乘平台", page_icon="🚗", layout="wide")
+    st.set_page_config(page_title="享車共乘平台", page_icon="assets/logo.svg", layout="wide")
+    st.image("assets/logo.svg", width=120)
     st.title("享車共乘平台")
     page = st.radio("行程服務", ["找共乘", "發布共乘"], horizontal=True, label_visibility="collapsed")
     if notice := st.session_state.pop("notice", None):
