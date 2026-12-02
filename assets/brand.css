@@ -22,3 +22,20 @@ svg.line{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;str
 .hero{position:relative;overflow:hidden;padding:clamp(26px,5vw,72px);min-height:260px;background:linear-gradient(125deg,#e5f1fb,#ceede1);border-radius:20px;display:flex;align-items:center}
 .hero h1{font-size:clamp(30px,4vw,56px);letter-spacing:-.05em;padding:0}.hero p{color:#345961;margin:12px 0}.hero img{width:45%;margin-left:auto;animation:float 6s ease-in-out infinite}
 @keyframes float{50%{transform:translateY(-5px)}}
+@media(min-width:801px){
+ [data-testid="stColumn"]:has(.st-key-sidemap){align-self:flex-start;position:sticky;top:6rem}
+}
+@media(max-width:800px){
+ .stMainBlockContainer{padding:1.25rem 1rem calc(6rem + env(safe-area-inset-bottom))}
+ .st-key-navbar{position:fixed;top:auto;bottom:0;left:0;width:100%;border-radius:16px 16px 0 0;padding:8px 12px calc(8px + env(safe-area-inset-bottom));z-index:30}
+ .st-key-navbar [data-testid="stHorizontalBlock"]{display:flex;flex-flow:row nowrap!important;gap:6px}
+ .st-key-navbar [data-testid="stColumn"]{min-width:0!important;flex:1 1 0!important;width:auto!important}
+ .st-key-navbar [data-testid="stColumn"]:first-child{display:none}
+ .st-key-navbar button{padding:.25rem}
+ .hero{padding:24px;flex-direction:column;align-items:flex-start;min-height:0}.hero img{width:85%;max-width:360px;align-self:center;margin:0}
+ .st-key-sidemap{display:none}.st-key-fullmap iframe{height:calc(100dvh - 195px)!important;min-height:320px}
+ .route-card .route{overflow-wrap:anywhere}
+}
+.st-key-fullmap,.route-card,.stDialog{animation:appear .25s ease-out}
+@keyframes appear{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.hero img,.route-card,.st-key-fullmap,.stDialog{animation:none!important}}
