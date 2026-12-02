@@ -1,0 +1,6 @@
+streamlit==1.50.0
+streamlit-geolocation==0.0.10
+streamlit-folium==0.25.3
+folium==0.20.0
+requests>=2.32,<3
+tzdata>=2024.1
