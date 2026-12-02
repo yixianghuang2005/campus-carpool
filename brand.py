@@ -16,7 +16,9 @@ PATHS = {
 
 
 def icon(name):
-    return f'<svg class="line" aria-hidden="true" viewBox="0 0 24 24">{PATHS[name]}</svg>'
+    return (
+        f'<svg class="line" aria-hidden="true" viewBox="0 0 24 24">{PATHS[name]}</svg>'
+    )
 
 
 @lru_cache
@@ -30,12 +32,17 @@ def styles():
 
 
 def card(trip, km=None, selected=False):
-    e = {k: escape(str(trip[k])) for k in ("category","host","pickup","destination","title")}
+    e = {
+        k: escape(str(trip[k]))
+        for k in ("category", "host", "pickup", "destination", "title")
+    }
     left = trip["capacity"] - len(trip["members"])
     status = f"剩 {left} 席" if left else "已額滿"
     when = escape(trip["departure"][:16].replace("T", " · "))
     distance = "" if km is None else f"　·　直線距離 {km:.2f} 公里"
-    st.html(f"""<article class="route-card {'selected' if selected else ''}">
+    st.html(
+        f"""<article class="route-card {'selected' if selected else ''}">
     <div class="meta">{icon('clock')} {when}<span class="badge">{status}</span></div>
     <h3>{e['title']}</h3><div class="route">{e['pickup']} {icon('arrow')} {e['destination']}</div>
-    <div class="meta">{icon('user')} {e['host']}　·　{e['category']}{distance}</div></article>""")
+    <div class="meta">{icon('user')} {e['host']}　·　{e['category']}{distance}</div></article>"""
+    )
